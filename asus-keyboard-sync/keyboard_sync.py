@@ -321,7 +321,7 @@ def choose_monitor(requested: Optional[int]) -> int:
         return monitors[0]["index"] if monitors else 0
 
     default_idx = next((m["index"] for m in monitors if m["is_primary"]), monitors[0]["index"])
-    if not sys.stdin.isatty():
+    if sys.stdin is None or not sys.stdin.isatty():
         return default_idx
 
     print("Monitors:")
@@ -346,7 +346,7 @@ def choose_mode(requested: Optional[str]) -> str:
     """Use requested mode or prompt interactively on startup (default: vibrant)."""
     if requested is not None:
         return requested
-    if not sys.stdin.isatty():
+    if sys.stdin is None or not sys.stdin.isatty():
         return "vibrant"
 
     print("Mode:")
@@ -374,7 +374,10 @@ def _probe_dxcam(monitor_idx: int) -> bool:
         "c.start(target_fps=30, video_mode=True); c.get_latest_frame(); c.stop()"
     )
     try:
-        res = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=5)
+        run_kwargs: dict = {"capture_output": True, "timeout": 5}
+        if sys.platform == "win32":
+            run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        res = subprocess.run([sys.executable, "-c", code], **run_kwargs)
         return res.returncode == 0
     except Exception:
         return False
@@ -430,6 +433,68 @@ def _enable_windows_ansi() -> None:
         pass
 
 
+def _stop_other_instances() -> None:
+    """Stop any previously running keyboard_sync.py processes on Windows."""
+    if sys.platform != "win32":
+        return
+    ps_cmd = (
+        "Get-CimInstance Win32_Process | "
+        f"Where-Object {{ $_.ProcessId -ne {os.getpid()} -and $_.Name -match '^pythonw?\\.exe$' -and $_.CommandLine -like '*keyboard_sync.py*' }} | "
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+    )
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+            capture_output=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+
+def _spawn_background(monitor_idx: int, color_mode: str, args: argparse.Namespace) -> None:
+    """Launch keyboard_sync.py detached in the background without a terminal window."""
+    _stop_other_instances()
+
+    child_args = [a for a in sys.argv[1:] if a != "--background"]
+    if args.monitor is None:
+        child_args.extend(["--monitor", str(monitor_idx)])
+    if args.mode is None:
+        child_args.extend(["--mode", color_mode])
+    if not args.quiet:
+        child_args.append("--quiet")
+
+    py_dir = os.path.dirname(sys.executable)
+    pyw_exe = os.path.join(py_dir, "pythonw.exe")
+    exe = pyw_exe if sys.platform == "win32" and os.path.isfile(pyw_exe) else sys.executable
+    cmd = [exe, os.path.abspath(__file__), *child_args]
+
+    if sys.platform == "win32":
+        flags = (
+            subprocess.DETACHED_PROCESS
+            | subprocess.CREATE_NEW_PROCESS_GROUP
+            | subprocess.CREATE_NO_WINDOW
+        )
+        subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=flags,
+        )
+    else:
+        subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            start_new_session=True,
+        )
+
+
 def run_sync(args: argparse.Namespace) -> int:
     _enable_windows_ansi()
 
@@ -449,15 +514,28 @@ def run_sync(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    print("SyncRGB  (Ctrl+C to stop)")
+    if args.background:
+        print("SyncRGB Ambient Light")
+    else:
+        print("SyncRGB  (Ctrl+C to stop)")
 
     if args.brightness is not None:
         kb.set_brightness(args.brightness)
     elif kb.get_brightness() == 0:
         print("Backlight is OFF (press Fn+Up to turn on)")
 
-    monitor_idx = choose_monitor(args.monitor)
-    color_mode = choose_mode(args.mode)
+    try:
+        monitor_idx = choose_monitor(args.monitor)
+        color_mode = choose_mode(args.mode)
+    except KeyboardInterrupt:
+        kb.close()
+        print("\nCancelled.")
+        return 130
+
+    if args.background:
+        kb.close()
+        _spawn_background(monitor_idx, color_mode, args)
+        return 0
 
     try:
         backend_name, stream = open_capture_stream(args.backend, monitor_idx, args.fps)
@@ -557,7 +635,7 @@ def run_sync(args: argparse.Namespace) -> int:
                 frames_in_window = 0
                 writes_in_window = 0
 
-            if not args.quiet:
+            if not args.quiet and sys.stdout is not None:
                 if args.no_ansi:
                     swatch = "   "
                 else:
@@ -697,6 +775,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--quiet",
         action="store_true",
         help="Disable live status line updates.",
+    )
+    parser.add_argument(
+        "--background",
+        action="store_true",
+        help="Prompt for options in the terminal, then detach and run silently in the background.",
     )
     return parser
 

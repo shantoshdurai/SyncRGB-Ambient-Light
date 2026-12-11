@@ -9,6 +9,14 @@ Pick what you want to sync:
 
 ---
 
+## Video Tutorial
+
+[![Watch Setup & Demo Video](https://img.youtube.com/vi/KMOI0EPB4qE/hqdefault.jpg)](https://youtu.be/KMOI0EPB4qE)
+
+Watch on YouTube: https://youtu.be/KMOI0EPB4qE *(Credit to the community creator for making this setup tutorial!)*
+
+---
+
 ## Quick Start (ASUS TUF Keyboard)
 
 - **Windows:**

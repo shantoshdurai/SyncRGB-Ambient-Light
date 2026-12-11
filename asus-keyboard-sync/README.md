@@ -17,5 +17,5 @@ rgb
 
 - Pick monitor (if 2+) and mode (**1 = Vibrant**, **2 = Average**).
 - **`Fn + Up / Down`** adjusts brightness · **`Ctrl + C`** stops.
-- To update to the latest version: double-click **`windows/update_rgb.bat`**.
-- To uninstall & remove the folder: double-click **`windows/uninstall_rgb.bat`**.
+- To update to the latest version: **`windows/update_rgb.bat`** (Windows) or **`./linux/update_rgb.sh`** (Linux).
+- To uninstall & remove the folder: **`windows/uninstall_rgb.bat`** (Windows) or **`./linux/uninstall_rgb.sh`** (Linux).
